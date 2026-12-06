@@ -1,9 +1,9 @@
-**New in 2.3.0:**
+**New in 2.4.0:**
 
-- Photo on Mac uses a new model: more natural skin, blurred backgrounds stay blurred, and text stays sharp. Most noticeable on photos from chats or marketplaces that were already compressed.
-- Photo on Mac takes a little longer: about 8 seconds per photo on an M1, up from about 7.
-- On Windows, Photo keeps the previous model.
-- The Mac version now needs macOS 15 (Sequoia) or newer. On macOS 14, keep using 2.2.1.
+- Photos with a Display P3 (from iPhone or Canva), Adobe RGB or CMYK colour profile are now converted to sRGB on Mac, so their colours no longer print or upload dull. You can turn this off with Convert colours to sRGB.
+- A photo's colour profile now carries over to the result. It used to be lost in AI upscaling, so P3 photos looked paler than the original.
+- Phone photos taken upright now stay upright after AI upscaling. They could come out on their side before.
+- TIFF and BMP photos can now be upscaled with AI.
 
 **LabScale** enlarges small, low-resolution photos and videos with AI, and makes choppy video smoother at 60 FPS.
 
@@ -28,13 +28,12 @@ You do **not** need `ffmpeg-sources-….tar` or `SHA256SUMS.txt` — they are th
 - **Windows:** if SmartScreen says "Windows protected your PC", click **More info → Run anyway**. No administrator rights needed.
 
 ---
-**Baru di 2.2.1:**
+**Baru di 2.4.0:**
 
-- Pilihan upscale tidak lagi kosong setelah driver GPU diperbarui.
-- Pengguna model Anime atau Desain tepi tajam dipindah ke Desain & ilustrasi, bukan Foto.
-- Model lama yang sudah tidak dipakai dihapus otomatis untuk menghemat ruang disk.
-- Pesan ruang disk penuh tidak lagi menyebut model yang sudah dihapus.
-- Hasil pilihan Video kembali berakhiran _lite seperti di 2.1.x.
+- Foto ber-profil warna Display P3 (dari iPhone atau Canva), Adobe RGB, atau CMYK kini diubah ke sRGB di Mac, supaya warnanya tidak kusam saat dicetak atau diunggah. Bisa dimatikan lewat pilihan Ubah warna ke sRGB.
+- Profil warna foto kini ikut ke hasil. Sebelumnya hilang saat upscale AI, sehingga foto P3 tampak lebih pucat dari aslinya.
+- Foto HP yang diambil tegak kini tetap tegak setelah upscale AI. Sebelumnya bisa keluar miring.
+- Foto TIFF dan BMP kini bisa di-upscale dengan AI.
 
 **LabScale** memperbesar foto dan video beresolusi rendah dengan AI, dan membuat video patah-patah jadi lebih mulus di 60 FPS.
 

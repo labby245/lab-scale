@@ -115,6 +115,15 @@ Satu hal yang tidak berhasil: menandai hanya layer DySample sebagai fp32 lewat *
 
 **Windows** masih memakai rilis 2022, jadi Foto di sana tetap x4plus. Membawa realplksr ke Windows berarti build yang sama dengan Vulkan loader biasa di CI Windows.
 
+### Profil warna foto (2.4.0)
+
+Real-ESRGAN membaca dan menulis gambar sendiri, dan membuang profil ICC. Foto Display P3 dari iPhone atau Canva keluar tanpa tag, lalu dibaca sebagai sRGB oleh viewer, app cetak, dan Inkscape, sehingga tercetak kusam. Aturannya di [`lib/core/color_profile.dart`](../lib/core/color_profile.dart) dan `Pipeline._prepareColor`:
+
+- **Ubah warna ke sRGB** (macOS, default nyala): profil RGB non-sRGB atau CMYK diubah dengan `sips -m "sRGB Profile.icc"` (ColorSync) sebelum upscale. ffmpeg yang dibundel dibangun tanpa lcms2, jadi tidak bisa melakukannya. Hasil di jalur Lanczos identik piksel dengan `sips` langsung.
+- File tanpa profil dibiarkan (dianggap sRGB), begitu juga sRGB. sRGB dikenali dari nama yang *diawali* "sRGB" ("Display P3 Gamut with sRGB Transfer" adalah P3), atau dari primer dan kurva tonalnya (profil kompak seperti "c2").
+- Profil ditempel ke file akhir dengan Dart murni, tanpa encode ulang. Opsi mati atau Windows: profil sumber yang ditempel. CMYK, dan grey pada hasil berwarna, dibuang karena tidak cocok dengan pikselnya. Di PNG, `cICP`/`sRGB`/`gAMA`/`cHRM` ikut dibuang: ffmpeg mengabaikan iCCP bila ada cICP, dan PNG simpanan macOS punya keduanya.
+- Di jalur AI, foto lebih dulu didecode ffmpeg ke PNG tegak (`FfmpegRunner.normalizeStill`). Real-ESRGAN mengabaikan orientasi EXIF dan tidak bisa membaca TIFF/BMP (exit 0 tanpa output).
+
 ### Di mana binary dicari
 
 Berurutan:
