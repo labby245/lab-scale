@@ -158,6 +158,35 @@ void main() {
     return MediaFile.tryFrom(path)!;
   }
 
+  /// A JPEG whose EXIF says "rotate 90° clockwise to display", as a phone
+  /// writes for a portrait shot: the stored pixels are landscape.
+  Future<MediaFile> makeRotatedPhoto(String name) async {
+    final still = await makeStill(name);
+    final bytes = File(still.path).readAsBytesSync();
+    final tiff = [
+      0x4D, 0x4D, 0, 42, 0, 0, 0, 8, // big-endian TIFF, IFD at 8
+      0, 1, // one entry
+      0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // Orientation = 6
+      0, 0, 0, 0, // no next IFD
+    ];
+    final payload = [...ascii.encode('Exif'), 0, 0, ...tiff];
+    final app1 = [
+      0xFF, 0xE1, (payload.length + 2) >> 8, (payload.length + 2) & 0xFF,
+      ...payload,
+    ];
+    // After JFIF's APP0 when there is one, which must stay first.
+    var at = 2;
+    if (bytes[2] == 0xFF && bytes[3] == 0xE0) {
+      at = 4 + ((bytes[4] << 8) | bytes[5]);
+    }
+    File(still.path).writeAsBytesSync([
+      ...bytes.sublist(0, at),
+      ...app1,
+      ...bytes.sublist(at),
+    ]);
+    return still;
+  }
+
   /// A still carrying [profile], as a photo from a phone or Canva would.
   Future<MediaFile> makeTaggedStill(String name, IccProfile profile) async {
     final still = await makeStill(name);
@@ -398,6 +427,38 @@ void main() {
       expect(info.width, _clipHeight * 2);
       expect(info.height, _clipWidth * 2);
     }, timeout: const Timeout(Duration(minutes: 10)));
+  }, skip: _noFfmpeg ?? (Binaries.isAvailable(Tool.realesrgan)
+      ? false
+      : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));
+
+  group('image — Real-ESRGAN', () {
+    test('a phone photo shot upright comes out upright', () async {
+      // Real-ESRGAN ignores EXIF orientation, so this used to come back on
+      // its side, and the 2x resize (on a 4x-only model) squashed it too.
+      final photo = await makeRotatedPhoto('portrait.jpg');
+      final lanczos = await run(photo, lanczos2x);
+      final ai = await run(photo, ai2x);
+      expect(lanczos.error, isNull);
+      expect(ai.error, isNull);
+
+      final want = await FfmpegRunner.probe(lanczos.outputPath);
+      final got = await FfmpegRunner.probe(ai.outputPath);
+      // The visible photo is portrait: the stored size transposed, doubled.
+      expect(want.width, _clipHeight * 2);
+      expect(want.height, _clipWidth * 2);
+      expect((got.width, got.height), (want.width, want.height));
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
+    for (final ext in ['tiff', 'bmp']) {
+      test('a .$ext still upscales (the upscaler cannot read it)', () async {
+        final still = await makeStill('ai_source.$ext');
+        final result = await run(still, ai2x);
+        expect(result.error, isNull);
+        final info = await FfmpegRunner.probe(result.outputPath);
+        expect(info.width, _clipWidth * 2);
+        expect(info.height, _clipHeight * 2);
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
   }, skip: _noFfmpeg ?? (Binaries.isAvailable(Tool.realesrgan)
       ? false
       : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));

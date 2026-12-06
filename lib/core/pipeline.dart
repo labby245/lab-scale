@@ -130,9 +130,6 @@ class Pipeline {
 
   /// Dimensions of the first extracted frame, or null when they cannot be
   /// read.
-  ///
-  /// Read straight from the PNG header rather than by shelling out: the answer
-  /// is 24 bytes in, and this sits on the hot path of every video job.
   static Future<({int width, int height})?> _firstFrameSize(
     String framesDir,
   ) async {
@@ -143,8 +140,19 @@ class Pipeline {
           .toList();
       if (frames.isEmpty) return null;
       frames.sort((a, b) => a.path.compareTo(b.path));
+      return await _pngSize(frames.first.path);
+    } on FileSystemException {
+      return null;
+    }
+  }
 
-      final header = await (frames.first as File).openRead(0, 24).first;
+  /// Dimensions of a PNG, or null when they cannot be read.
+  ///
+  /// Read straight from the header rather than by shelling out: the answer
+  /// is 24 bytes in, and this sits on the hot path of every video job.
+  static Future<({int width, int height})?> _pngSize(String path) async {
+    try {
+      final header = await File(path).openRead(0, 24).first;
       if (header.length < 24) return null;
       final bytes = Uint8List.fromList(header);
       // 8-byte signature, 4-byte chunk length, "IHDR", then two big-endian
@@ -352,10 +360,22 @@ class Pipeline {
           quality: options.quality,
         );
       } else {
-        final staged = p.join(await work(), 'upscaled.png');
         reporter.report(null);
-        await EsrganRunner.upscaleImage(
+        final upright = p.join(await work(), 'source.png');
+        await FfmpegRunner.normalizeStill(
           input: color.input,
+          output: upright,
+          reporter: reporter,
+        );
+        // The upright size, not probe()'s: ffprobe reports the stored
+        // dimensions, which a rotated phone photo has transposed. Resizing
+        // to those would squash a portrait photo into landscape.
+        final source =
+            await _pngSize(upright) ?? (width: info.width, height: info.height);
+
+        final staged = p.join(await work(), 'upscaled.png');
+        await EsrganRunner.upscaleImage(
+          input: upright,
           output: staged,
           model: options.upscaleModel,
           scale: options.upscaleScale,
@@ -370,8 +390,9 @@ class Pipeline {
           input: staged,
           output: output,
           reporter: reporter,
-          targetWidth: needsResize ? info.width * options.upscaleScale : null,
-          targetHeight: needsResize ? info.height * options.upscaleScale : null,
+          targetWidth: needsResize ? source.width * options.upscaleScale : null,
+          targetHeight:
+              needsResize ? source.height * options.upscaleScale : null,
           sharpness: options.effectiveSharpness,
           quality: options.quality,
         );
