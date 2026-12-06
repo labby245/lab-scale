@@ -168,6 +168,7 @@ class ProcessOptions {
     this.sharpness = 0.3,
     this.quality = Quality.ultra,
     this.codec = VideoCodec.h264,
+    this.convertToSrgb = true,
   });
 
   final bool upscale;
@@ -180,6 +181,12 @@ class ProcessOptions {
   final double sharpness;
   final Quality quality;
   final VideoCodec codec;
+
+  /// Convert a photo tagged with a non-sRGB profile (Display P3, Adobe RGB,
+  /// CMYK…) to sRGB, so it prints and displays the same everywhere. Only
+  /// honoured where the machine can convert (macOS); elsewhere, and when off,
+  /// the source's own profile is carried to the result instead.
+  final bool convertToSrgb;
 
   bool get hasAnyOp => upscale || fpsBoost;
 
@@ -211,6 +218,7 @@ class ProcessOptions {
     double? sharpness,
     Quality? quality,
     VideoCodec? codec,
+    bool? convertToSrgb,
   }) {
     return ProcessOptions(
       upscale: upscale ?? this.upscale,
@@ -221,6 +229,7 @@ class ProcessOptions {
       sharpness: sharpness ?? this.sharpness,
       quality: quality ?? this.quality,
       codec: codec ?? this.codec,
+      convertToSrgb: convertToSrgb ?? this.convertToSrgb,
     );
   }
 

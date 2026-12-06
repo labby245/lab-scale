@@ -146,6 +146,13 @@ class S {
         'Real-ESRGAN pada video diproses per-frame — gunakan untuk klip pendek.',
         'Real-ESRGAN processes video frame by frame — best for short clips.',
       );
+  String get convertToSrgb => _('Ubah warna ke sRGB', 'Convert colours to sRGB');
+  String get convertToSrgbDescription => _(
+        'Foto ber-profil Display P3, Adobe RGB atau CMYK diubah ke sRGB, '
+            'supaya warnanya sama saat dicetak dan di web.',
+        'Photos tagged Display P3, Adobe RGB or CMYK become sRGB, so their '
+            'colours match in print and on the web.',
+      );
   String get esrganMissingNotice => _(
         'realesrgan-ncnn-vulkan tidak ditemukan — lihat Setup & Status di bawah.',
         'realesrgan-ncnn-vulkan was not found — see Setup & Status below.',
@@ -419,6 +426,28 @@ class S {
   String logImage(int w, int h) =>
       _('Gambar $w×$h dimuat.', 'Image $w×$h loaded.');
   String get logImageSaved => _('Gambar tersimpan.', 'Image saved.');
+  String logConvertedToSrgb(String profile) => _(
+        'Warna diubah dari $profile ke sRGB.',
+        'Colours converted from $profile to sRGB.',
+      );
+  String logProfileKept(String profile) => _(
+        'Profil warna $profile dipertahankan.',
+        'Colour profile $profile kept.',
+      );
+  String logSrgbFailed(String profile, String error) => _(
+        'Gagal mengubah $profile ke sRGB — profil asli dipertahankan. $error',
+        'Could not convert $profile to sRGB — original profile kept. $error',
+      ).trim();
+  String logSrgbFailedDropped(String profile, String error) => _(
+        'Gagal mengubah $profile ke sRGB — profilnya dibuang karena tidak '
+            'cocok untuk hasil RGB. $error',
+        'Could not convert $profile to sRGB — its profile was removed, as it '
+            'cannot describe the RGB result. $error',
+      ).trim();
+  String logProfileStampFailed(String error) => _(
+        'Profil warna tidak bisa ditempel ke hasil: $error',
+        'Could not attach the colour profile to the result: $error',
+      );
   String get logRifeFallback => _(
         'RIFE tidak ditemukan — pakai FFmpeg minterpolate.',
         'RIFE not found — using FFmpeg minterpolate.',
