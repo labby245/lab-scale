@@ -635,6 +635,32 @@ class FfmpegRunner {
     reporter.log(s.logEncodeDone);
   }
 
+  /// Decodes a still into an upright 8-bit RGB(A) PNG for Real-ESRGAN.
+  ///
+  /// The upscaler reads images itself, and reads them worse than FFmpeg: it
+  /// ignores EXIF orientation, so a phone photo came back on its side, and
+  /// it cannot open TIFF or BMP at all (yet exits 0). FFmpeg applies the
+  /// orientation and reads every format LabScale accepts. Written without
+  /// compression: it lives in the work folder for seconds, and a 12 MP
+  /// photo takes 0.1 s this way against 1.7 s at the default level.
+  static Future<void> normalizeStill({
+    required String input,
+    required String output,
+    required JobReporter reporter,
+  }) async {
+    await _run(
+      [
+        '-y', '-i', input,
+        '-frames:v', '1',
+        // Least lossy of the two: grey becomes RGB, alpha stays.
+        '-filter:v', 'format=pix_fmts=rgb24|rgba',
+        '-compression_level', '0',
+        output,
+      ],
+      reporter: reporter,
+    );
+  }
+
   /// Applies a resize and/or unsharp mask to a single still image.
   ///
   /// Pass either [lanczosScale] (a multiplier) or an explicit

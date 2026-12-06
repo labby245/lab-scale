@@ -4,10 +4,13 @@
 /// suite still passes on a machine that has only fetched some of them.
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labscale/core/binaries.dart';
+import 'package:labscale/core/color_profile.dart';
 import 'package:labscale/core/ffmpeg_runner.dart';
 import 'package:labscale/core/job_log.dart';
 import 'package:labscale/core/pipeline.dart';
@@ -27,6 +30,33 @@ const _clipSeconds = 1;
 final String? _noFfmpeg = Binaries.isAvailable(Tool.ffmpeg)
     ? null
     : 'ffmpeg tidak terpasang — jalankan tools/fetch_binaries';
+
+/// The macOS system profiles the sRGB conversion is tested against.
+const _displayP3 = '/System/Library/ColorSync/Profiles/Display P3.icc';
+final String? _noColorSync =
+    ColorProfile.canConvertToSrgb && File(_displayP3).existsSync()
+        ? null
+        : 'butuh macOS (sips + profil ColorSync)';
+
+/// A stand-in RGB profile named [name]: enough for LabScale to read and
+/// carry, which is all the platform-independent tests need.
+IccProfile _fakeRgbProfile(String name, {String space = 'RGB '}) {
+  const tagOffset = 144;
+  final total = tagOffset + 12 + name.length + 1;
+  final d = ByteData(total);
+  final b = d.buffer.asUint8List();
+  d.setUint32(0, total);
+  b.setRange(16, 20, ascii.encode(space));
+  b.setRange(36, 40, ascii.encode('acsp'));
+  d.setUint32(128, 1);
+  b.setRange(132, 136, ascii.encode('desc'));
+  d.setUint32(136, tagOffset);
+  d.setUint32(140, total - tagOffset);
+  b.setRange(tagOffset, tagOffset + 4, ascii.encode('desc'));
+  d.setUint32(tagOffset + 8, name.length + 1);
+  b.setRange(tagOffset + 12, tagOffset + 12 + name.length, ascii.encode(name));
+  return IccProfile(b);
+}
 
 void main() {
   late Directory workspace;
@@ -96,7 +126,11 @@ void main() {
     return MediaFile.tryFrom(path)!;
   }
 
-  Future<JobResult> run(MediaFile file, ProcessOptions options) async {
+  Future<JobResult> run(
+    MediaFile file,
+    ProcessOptions options, {
+    List<String>? log,
+  }) async {
     final pipeline = Pipeline(outputDir: outputDir, tempDir: tempDir);
     final reporter = JobReporter();
     final result = await pipeline.process(
@@ -104,9 +138,95 @@ void main() {
       rawOptions: options,
       reporter: reporter,
     );
+    log?.addAll(reporter.history);
     await reporter.close();
     return result;
   }
+
+  /// A one-channel grey PNG, the only grey still FFmpeg keeps grey.
+  Future<MediaFile> makeGreyStill(String name) async {
+    final path = p.join(workspace.path, name);
+    final result = await Process.run(Binaries.require(Tool.ffmpeg), [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi',
+      '-i', 'testsrc2=size=${_clipWidth}x$_clipHeight',
+      '-frames:v', '1',
+      '-pix_fmt', 'gray',
+      path,
+    ]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+    return MediaFile.tryFrom(path)!;
+  }
+
+  /// A JPEG whose EXIF says "rotate 90° clockwise to display", as a phone
+  /// writes for a portrait shot: the stored pixels are landscape.
+  Future<MediaFile> makeRotatedPhoto(String name) async {
+    final still = await makeStill(name);
+    final bytes = File(still.path).readAsBytesSync();
+    final tiff = [
+      0x4D, 0x4D, 0, 42, 0, 0, 0, 8, // big-endian TIFF, IFD at 8
+      0, 1, // one entry
+      0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // Orientation = 6
+      0, 0, 0, 0, // no next IFD
+    ];
+    final payload = [...ascii.encode('Exif'), 0, 0, ...tiff];
+    final app1 = [
+      0xFF, 0xE1, (payload.length + 2) >> 8, (payload.length + 2) & 0xFF,
+      ...payload,
+    ];
+    // After JFIF's APP0 when there is one, which must stay first.
+    var at = 2;
+    if (bytes[2] == 0xFF && bytes[3] == 0xE0) {
+      at = 4 + ((bytes[4] << 8) | bytes[5]);
+    }
+    File(still.path).writeAsBytesSync([
+      ...bytes.sublist(0, at),
+      ...app1,
+      ...bytes.sublist(at),
+    ]);
+    return still;
+  }
+
+  /// A still carrying [profile], as a photo from a phone or Canva would.
+  Future<MediaFile> makeTaggedStill(String name, IccProfile profile) async {
+    final still = await makeStill(name);
+    await ColorProfile.embed(still.path, profile);
+    return still;
+  }
+
+  /// Mean absolute difference between two images' RGB, 0–255.
+  Future<double> meanDifference(String a, String b) async {
+    Future<Uint8List> raw(String path) async {
+      final r = await Process.run(
+        Binaries.require(Tool.ffmpeg),
+        ['-v', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        stdoutEncoding: null,
+      );
+      return Uint8List.fromList(r.stdout as List<int>);
+    }
+
+    final x = await raw(a);
+    final y = await raw(b);
+    expect(x.length, y.length);
+    var sum = 0;
+    for (var i = 0; i < x.length; i++) {
+      sum += (x[i] - y[i]).abs();
+    }
+    return sum / x.length;
+  }
+
+  const lanczos2x = ProcessOptions(
+    upscale: true,
+    upscaleModel: UpscaleModel.lanczos,
+    upscaleScale: 2,
+    sharpness: 0,
+  );
+  const ai2x = ProcessOptions(
+    upscale: true,
+    upscaleModel: UpscaleModel.realesrganX4Plus,
+    upscaleScale: 2,
+    sharpness: 0,
+  );
 
   group('binary discovery', () {
     test('ffmpeg and ffprobe resolve to real files', () {
@@ -311,6 +431,38 @@ void main() {
       ? false
       : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));
 
+  group('image — Real-ESRGAN', () {
+    test('a phone photo shot upright comes out upright', () async {
+      // Real-ESRGAN ignores EXIF orientation, so this used to come back on
+      // its side, and the 2x resize (on a 4x-only model) squashed it too.
+      final photo = await makeRotatedPhoto('portrait.jpg');
+      final lanczos = await run(photo, lanczos2x);
+      final ai = await run(photo, ai2x);
+      expect(lanczos.error, isNull);
+      expect(ai.error, isNull);
+
+      final want = await FfmpegRunner.probe(lanczos.outputPath);
+      final got = await FfmpegRunner.probe(ai.outputPath);
+      // The visible photo is portrait: the stored size transposed, doubled.
+      expect(want.width, _clipHeight * 2);
+      expect(want.height, _clipWidth * 2);
+      expect((got.width, got.height), (want.width, want.height));
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
+    for (final ext in ['tiff', 'bmp']) {
+      test('a .$ext still upscales (the upscaler cannot read it)', () async {
+        final still = await makeStill('ai_source.$ext');
+        final result = await run(still, ai2x);
+        expect(result.error, isNull);
+        final info = await FfmpegRunner.probe(result.outputPath);
+        expect(info.width, _clipWidth * 2);
+        expect(info.height, _clipHeight * 2);
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+  }, skip: _noFfmpeg ?? (Binaries.isAvailable(Tool.realesrgan)
+      ? false
+      : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));
+
   group('image — Photo on realplksr (macOS build)', () {
     test('realplksr upscales a still 4x', () async {
       // Runs only with LabScale's own Real-ESRGAN build: the 2022 binary has
@@ -336,6 +488,228 @@ void main() {
           Binaries.hasEsrganModel(UpscaleModel.realplksr.ncnnName!)
       ? false
       : 'realplksr belum ada di bin/ — jalankan tools/fetch_binaries.sh'));
+
+  group('colour profile — every platform', () {
+    test('lanczos carries the source profile when not converting', () async {
+      final profile = _fakeRgbProfile('Test Wide Gamut');
+      for (final ext in ['jpg', 'png']) {
+        final still = await makeTaggedStill('wide_keep.$ext', profile);
+        final result = await run(
+          still,
+          lanczos2x.copyWith(
+            convertToSrgb: false,
+            quality: ext == 'png' ? Quality.ultra : Quality.best,
+          ),
+        );
+        expect(result.error, isNull);
+        final out = await ColorProfile.read(result.outputPath);
+        expect(out?.bytes, profile.bytes, reason: ext);
+      }
+    });
+
+    test('a CMYK profile never ends up on the RGB result', () async {
+      // FFmpeg passes a JPEG's profile through whatever it is, and a CMYK
+      // profile on RGB pixels makes a broken file, not just an unlabelled one.
+      final cmyk = _fakeRgbProfile('Test CMYK', space: 'CMYK');
+      final still = await makeTaggedStill('cmyk_keep.jpg', cmyk);
+      final result = await run(
+        still,
+        lanczos2x.copyWith(convertToSrgb: false, quality: Quality.best),
+      );
+      expect(result.error, isNull);
+      expect(await ColorProfile.read(result.outputPath), isNull);
+    });
+
+    test('a grey profile stays on a grey result, and only there', () async {
+      final grey = _fakeRgbProfile('Test Dot Gain 20%', space: 'GRAY');
+      final still = await makeGreyStill('grey.png');
+      await ColorProfile.embed(still.path, grey);
+
+      // Lanczos to PNG keeps the pixels grey, so the profile still fits.
+      final png = await run(still, lanczos2x.copyWith(quality: Quality.ultra));
+      expect(png.error, isNull);
+      expect(await ColorProfile.isGreyscale(png.outputPath), isTrue);
+      expect((await ColorProfile.read(png.outputPath))?.bytes, grey.bytes);
+
+      // FFmpeg's JPEG is three-component: a grey profile cannot describe it.
+      final jpg = await run(still, lanczos2x.copyWith(quality: Quality.best));
+      expect(jpg.error, isNull);
+      expect(await ColorProfile.isGreyscale(jpg.outputPath), isFalse);
+      expect(await ColorProfile.read(jpg.outputPath), isNull);
+    });
+
+    test('a plain Lanczos job never needs the temp folder', () async {
+      // Before colour handling the Lanczos route wrote straight to the
+      // output; an unusable temp folder must not break it now.
+      final blocker = File(p.join(workspace.path, 'not_a_folder'))
+        ..writeAsStringSync('x');
+      final untagged = await makeStill('no_temp.png');
+      final tagged = await makeTaggedStill(
+        'no_temp_tagged.png',
+        _fakeRgbProfile('Test Wide'),
+      );
+      // The last case would convert where it can: with no work folder for
+      // the conversion it must fall back to the original, not fail.
+      for (final (still, convert) in [
+        (untagged, true),
+        (tagged, false),
+        (tagged, true),
+      ]) {
+        final reporter = JobReporter();
+        final result = await Pipeline(
+          outputDir: outputDir,
+          tempDir: p.join(blocker.path, 'tmp'),
+        ).process(
+          file: still,
+          rawOptions: lanczos2x.copyWith(convertToSrgb: convert),
+          reporter: reporter,
+        );
+        await reporter.close();
+        expect(result.error, isNull, reason: '${still.path} $convert');
+      }
+    });
+
+    test('a profile that cannot be stamped does not fail the job', () async {
+      final still = await makeTaggedStill(
+        'stamp_fail.png',
+        _fakeRgbProfile('Test Wide'),
+      );
+      // The result's name is predictable; a folder where its temp file must
+      // go makes the stamping step fail after the upscale is done.
+      final expected = p.join(outputDir, 'stamp_fail_lanczos-2x.png');
+      Directory('$expected.icc.tmp').createSync(recursive: true);
+      final log = <String>[];
+      final result = await run(
+        still,
+        lanczos2x.copyWith(convertToSrgb: false),
+        log: log,
+      );
+      expect(result.error, isNull);
+      expect(result.outputPath, expected);
+      expect(File(expected).existsSync(), isTrue);
+      expect(log.join('\n'), contains('tidak bisa ditempel'));
+    });
+
+    test('an untagged still stays untagged and is not converted', () async {
+      final still = await makeStill('untagged.png');
+      final log = <String>[];
+      final result = await run(still, lanczos2x, log: log);
+      expect(result.error, isNull);
+      expect(await ColorProfile.read(result.outputPath), isNull);
+      expect(log.join('\n'), isNot(contains('sRGB')));
+    });
+  }, skip: _noFfmpeg);
+
+  group('colour profile — Real-ESRGAN', () {
+    test('a grey profile is dropped from the RGB the model writes', () async {
+      final still = await makeGreyStill('grey_ai.png');
+      await ColorProfile.embed(
+        still.path,
+        _fakeRgbProfile('Test Gray', space: 'GRAY'),
+      );
+      final result = await run(still, ai2x.copyWith(quality: Quality.ultra));
+      expect(result.error, isNull);
+      expect(await ColorProfile.read(result.outputPath), isNull);
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
+    test('the AI route keeps the profile Real-ESRGAN drops', () async {
+      final profile = _fakeRgbProfile('Test Wide Gamut');
+      final still = await makeTaggedStill('wide_ai.jpg', profile);
+      final result = await run(still, ai2x.copyWith(convertToSrgb: false));
+      expect(result.error, isNull);
+      expect((await ColorProfile.read(result.outputPath))?.bytes,
+          profile.bytes);
+    }, timeout: const Timeout(Duration(minutes: 5)));
+  }, skip: _noFfmpeg ?? (Binaries.isAvailable(Tool.realesrgan)
+      ? false
+      : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));
+
+  group('colour profile — sRGB conversion (macOS)', () {
+    late IccProfile p3;
+    setUpAll(() => p3 = IccProfile(File(_displayP3).readAsBytesSync()));
+
+    test('a Display P3 still comes out sRGB, with its colours moved',
+        () async {
+      final still = await makeTaggedStill('p3_convert.png', p3);
+      final log = <String>[];
+      final converted = await run(still, lanczos2x, log: log);
+      final kept = await run(still, lanczos2x.copyWith(convertToSrgb: false));
+      expect(converted.error, isNull);
+
+      final out = await ColorProfile.read(converted.outputPath);
+      expect(out?.isSrgb, isTrue, reason: out?.description);
+      expect(log.join('\n'), contains('Display P3'));
+      // testsrc2's saturated bars sit outside sRGB: a real conversion moves
+      // them, a mere retag would leave every pixel where it was.
+      expect(await meanDifference(converted.outputPath, kept.outputPath),
+          greaterThan(1));
+    });
+
+    test('Cancel can reach a running conversion', () async {
+      final still = await makeTaggedStill('p3_track.png', p3);
+      final tracked = <Process>[];
+      final out = p.join(workspace.path, 'p3_track_srgb.png');
+      final result = await ColorProfile.convertToSrgb(
+        still.path,
+        out,
+        track: (process) => (tracked..add(process)).last,
+      );
+      expect(result.ok, isTrue);
+      expect(tracked, hasLength(1));
+    });
+
+    test('a failed conversion says what happened to the profile', () async {
+      // Cut right after the profile: still readable as tagged, but neither
+      // sips nor FFmpeg can open the image, so the conversion fails.
+      Future<MediaFile> broken(String name, IccProfile profile) async {
+        final still = await makeStill('$name.jpg');
+        await ColorProfile.embed(still.path, profile);
+        final bytes = File(still.path).readAsBytesSync();
+        final sos = [
+          for (var i = 0; i + 1 < bytes.length; i++)
+            if (bytes[i] == 0xFF && bytes[i + 1] == 0xDA) i,
+        ].first;
+        File(still.path).writeAsBytesSync(bytes.sublist(0, sos));
+        return still;
+      }
+
+      final rgbLog = <String>[];
+      await run(await broken('broken_rgb', p3), lanczos2x, log: rgbLog);
+      expect(rgbLog.join('\n'), contains('profil asli dipertahankan'));
+
+      final cmykLog = <String>[];
+      await run(
+        await broken('broken_cmyk', _fakeRgbProfile('Test CMYK', space: 'CMYK')),
+        lanczos2x,
+        log: cmykLog,
+      );
+      final text = cmykLog.join('\n');
+      expect(text, contains('profilnya dibuang'));
+      expect(text, isNot(contains('dipertahankan')));
+    });
+
+    test('an sRGB still is left alone', () async {
+      final srgb = ColorProfile.srgb()!;
+      final still = await makeTaggedStill('srgb_already.png', srgb);
+      final log = <String>[];
+      final result = await run(still, lanczos2x, log: log);
+      final off = await run(still, lanczos2x.copyWith(convertToSrgb: false));
+      expect(result.error, isNull);
+      expect((await ColorProfile.read(result.outputPath))?.isSrgb, isTrue);
+      expect(log.join('\n'), isNot(contains('diubah')));
+      expect(await meanDifference(result.outputPath, off.outputPath), 0);
+    });
+
+    test('the AI route converts too', () async {
+      final still = await makeTaggedStill('p3_ai.jpg', p3);
+      final result = await run(still, ai2x);
+      expect(result.error, isNull);
+      expect((await ColorProfile.read(result.outputPath))?.isSrgb, isTrue);
+    }, skip: Binaries.isAvailable(Tool.realesrgan)
+        ? false
+        : 'realesrgan-ncnn-vulkan tidak terpasang di bin/',
+        timeout: const Timeout(Duration(minutes: 5)));
+  }, skip: _noFfmpeg ?? _noColorSync);
 
   group('video — RIFE frame path', () {
     test('RIFE interpolation reaches the target rate', () async {

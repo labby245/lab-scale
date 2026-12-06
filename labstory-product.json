@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "product": "labscale",
-  "version": "2.3.0",
-  "releasedAt": "2026-11-14",
+  "version": "2.4.0",
+  "releasedAt": "2026-12-06",
   "requirements": {
     "intro": "Fitur AI butuh GPU yang mendukung Vulkan. Tanpa itu, LabScale tetap bisa dipakai, hanya tanpa AI.",
     "platforms": [
@@ -82,6 +82,16 @@
   },
   "changelog": [
     {
+      "version": "2.4.0",
+      "date": "2026-12-06",
+      "items": [
+        "Foto ber-profil warna Display P3 (dari iPhone atau Canva), Adobe RGB, atau CMYK kini diubah ke sRGB di Mac, supaya warnanya tidak kusam saat dicetak atau diunggah. Bisa dimatikan lewat pilihan Ubah warna ke sRGB.",
+        "Profil warna foto kini ikut ke hasil. Sebelumnya hilang saat upscale AI, sehingga foto P3 tampak lebih pucat dari aslinya.",
+        "Foto HP yang diambil tegak kini tetap tegak setelah upscale AI. Sebelumnya bisa keluar miring.",
+        "Foto TIFF dan BMP kini bisa di-upscale dengan AI."
+      ]
+    },
+    {
       "version": "2.3.0",
       "date": "2026-11-14",
       "items": [
@@ -121,15 +131,6 @@
         "File sementara dari proses yang terhenti (misalnya karena app ditutup paksa) kini dibersihkan otomatis saat LabScale dibuka.",
         "Dialog Tentang kini punya tombol Kontak (hello@labstory.id) dan tautan ke situs LabScale.",
         "Label engine 60 FPS tidak lagi menyebut klaim kecepatan yang tidak terbukti."
-      ]
-    },
-    {
-      "version": "2.1.1",
-      "date": "2026-10-13",
-      "items": [
-        "Di PC yang GPU-nya tidak mendukung Vulkan (umum di laptop lama), fitur AI kini ditandai tidak tersedia beserta alasannya, dan boost 60 FPS memakai FFmpeg alih-alih gagal.",
-        "Di layar kecil seperti laptop 1366×768, jendela kini pas di layar.",
-        "Log proses kini tampil lengkap sampai baris terakhir."
       ]
     }
   ],
@@ -213,6 +214,16 @@
     },
     "changelog": [
       {
+        "version": "2.4.0",
+        "date": "2026-12-06",
+        "items": [
+          "Photos with a Display P3 (from iPhone or Canva), Adobe RGB or CMYK colour profile are now converted to sRGB on Mac, so their colours no longer print or upload dull. You can turn this off with Convert colours to sRGB.",
+          "A photo's colour profile now carries over to the result. It used to be lost in AI upscaling, so P3 photos looked paler than the original.",
+          "Phone photos taken upright now stay upright after AI upscaling. They could come out on their side before.",
+          "TIFF and BMP photos can now be upscaled with AI."
+        ]
+      },
+      {
         "version": "2.3.0",
         "date": "2026-11-14",
         "items": [
@@ -252,15 +263,6 @@
           "Temporary files from interrupted jobs (for example after a force quit) are now cleaned up automatically when LabScale starts.",
           "The About dialog now has a Contact button (hello@labstory.id) and a link to the LabScale website.",
           "The 60 FPS engine labels no longer make speed claims we couldn't back up."
-        ]
-      },
-      {
-        "version": "2.1.1",
-        "date": "2026-10-13",
-        "items": [
-          "On PCs whose GPU has no Vulkan support (common on older laptops), the AI features are now shown as unavailable with the reason, and the 60 FPS boost uses FFmpeg instead of failing.",
-          "On small screens such as 1366×768 laptops, the window now fits the screen.",
-          "The process log now shows every job through to its last line."
         ]
       }
     ]

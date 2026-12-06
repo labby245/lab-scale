@@ -16,6 +16,7 @@ import '../l10n/strings.dart';
 import '../models/media_file.dart';
 import '../models/process_options.dart';
 import 'binaries.dart';
+import 'color_profile.dart';
 import 'disk_space.dart';
 import 'esrgan_runner.dart';
 import 'ffmpeg_runner.dart';
@@ -129,9 +130,6 @@ class Pipeline {
 
   /// Dimensions of the first extracted frame, or null when they cannot be
   /// read.
-  ///
-  /// Read straight from the PNG header rather than by shelling out: the answer
-  /// is 24 bytes in, and this sits on the hot path of every video job.
   static Future<({int width, int height})?> _firstFrameSize(
     String framesDir,
   ) async {
@@ -142,8 +140,19 @@ class Pipeline {
           .toList();
       if (frames.isEmpty) return null;
       frames.sort((a, b) => a.path.compareTo(b.path));
+      return await _pngSize(frames.first.path);
+    } on FileSystemException {
+      return null;
+    }
+  }
 
-      final header = await (frames.first as File).openRead(0, 24).first;
+  /// Dimensions of a PNG, or null when they cannot be read.
+  ///
+  /// Read straight from the header rather than by shelling out: the answer
+  /// is 24 bytes in, and this sits on the hot path of every video job.
+  static Future<({int width, int height})?> _pngSize(String path) async {
+    try {
+      final header = await File(path).openRead(0, 24).first;
       if (header.length < 24) return null;
       final bytes = Uint8List.fromList(header);
       // 8-byte signature, 4-byte chunk length, "IHDR", then two big-endian
@@ -325,51 +334,173 @@ class Pipeline {
     final info = await FfmpegRunner.probe(input);
     reporter.log(S.current.logImage(info.width, info.height));
 
-    if (!options.useEsrgan) {
-      reporter.report(null);
-      await FfmpegRunner.filterImage(
-        input: input,
-        output: output,
-        reporter: reporter,
-        lanczosScale: options.upscaleScale > 1 ? options.upscaleScale : null,
-        sharpness: options.effectiveSharpness,
-        quality: options.quality,
-      );
-      reporter.report(1.0);
-      reporter.log(S.current.logImageSaved);
-      return;
+    // Made only when a stage needs one: a plain Lanczos job on an untagged
+    // still never touched the temp folder, and must keep working when that
+    // folder is unwritable.
+    Directory? workDir;
+    Future<String> work() async {
+      if (workDir == null) {
+        await Directory(tempDir).create(recursive: true);
+        workDir = await Directory(tempDir).createTemp('labscale_img_');
+      }
+      return workDir!.path;
     }
 
-    final workDir = await Directory(tempDir).createTemp('labscale_img_');
     try {
-      final staged = p.join(workDir.path, 'upscaled.png');
-      reporter.report(null);
-      await EsrganRunner.upscaleImage(
-        input: input,
-        output: staged,
-        model: options.upscaleModel,
-        scale: options.upscaleScale,
-        reporter: reporter,
-      );
+      final color = await _prepareColor(input, work, options, reporter);
 
-      final needsResize = EsrganRunner.needsPostResize(
-        options.upscaleModel,
-        options.upscaleScale,
-      );
-      await FfmpegRunner.filterImage(
-        input: staged,
-        output: output,
-        reporter: reporter,
-        targetWidth: needsResize ? info.width * options.upscaleScale : null,
-        targetHeight: needsResize ? info.height * options.upscaleScale : null,
-        sharpness: options.effectiveSharpness,
-        quality: options.quality,
-      );
+      if (!options.useEsrgan) {
+        reporter.report(null);
+        await FfmpegRunner.filterImage(
+          input: color.input,
+          output: output,
+          reporter: reporter,
+          lanczosScale: options.upscaleScale > 1 ? options.upscaleScale : null,
+          sharpness: options.effectiveSharpness,
+          quality: options.quality,
+        );
+      } else {
+        reporter.report(null);
+        final upright = p.join(await work(), 'source.png');
+        await FfmpegRunner.normalizeStill(
+          input: color.input,
+          output: upright,
+          reporter: reporter,
+        );
+        // The upright size, not probe()'s: ffprobe reports the stored
+        // dimensions, which a rotated phone photo has transposed. Resizing
+        // to those would squash a portrait photo into landscape.
+        final source =
+            await _pngSize(upright) ?? (width: info.width, height: info.height);
+
+        final staged = p.join(await work(), 'upscaled.png');
+        await EsrganRunner.upscaleImage(
+          input: upright,
+          output: staged,
+          model: options.upscaleModel,
+          scale: options.upscaleScale,
+          reporter: reporter,
+        );
+
+        final needsResize = EsrganRunner.needsPostResize(
+          options.upscaleModel,
+          options.upscaleScale,
+        );
+        await FfmpegRunner.filterImage(
+          input: staged,
+          output: output,
+          reporter: reporter,
+          targetWidth: needsResize ? source.width * options.upscaleScale : null,
+          targetHeight:
+              needsResize ? source.height * options.upscaleScale : null,
+          sharpness: options.effectiveSharpness,
+          quality: options.quality,
+        );
+      }
+
+      if (color.sourceTagged) await _stampProfile(output, color.profile, reporter);
+
       reporter.report(1.0);
       reporter.log(S.current.logImageSaved);
     } finally {
-      await _deleteDir(workDir.path);
+      if (workDir != null) await _deleteDir(workDir!.path);
     }
+  }
+
+  /// Gives the finished still the profile it should carry.
+  ///
+  /// Real-ESRGAN drops the profile, and FFmpeg only sometimes carries one
+  /// (not from a PNG that also has a cICP chunk). Stamping it on the finished
+  /// file is lossless and makes every route end the same way.
+  ///
+  /// A profile that cannot describe the pixels written is removed instead:
+  /// CMYK always (FFmpeg decodes to RGB and would pass the CMYK profile
+  /// through), grey whenever the result is colour (Real-ESRGAN writes RGB;
+  /// FFmpeg alone keeps a grey still grey, and then the grey profile stays).
+  ///
+  /// Best effort: the upscale itself is done by now, and a result without a
+  /// profile is far better than a finished file reported as a failure.
+  Future<void> _stampProfile(
+    String output,
+    IccProfile? profile,
+    JobReporter reporter,
+  ) async {
+    try {
+      var stamp = profile;
+      if (stamp != null && !stamp.isRgb) {
+        final keep = stamp.isGrey && await ColorProfile.isGreyscale(output);
+        if (!keep) stamp = null;
+      }
+      await ColorProfile.embed(output, stamp);
+    } on FileSystemException catch (e) {
+      reporter.log(S.current.logProfileStampFailed(e.message));
+    } on FormatException catch (e) {
+      reporter.log(S.current.logProfileStampFailed(e.message));
+    }
+  }
+
+  /// Decides what the still's colours go through: the file the upscaler
+  /// reads, and the profile its result should carry.
+  ///
+  ///   * No profile: left alone. Untagged means sRGB to every reader, and
+  ///     converting it would at best change nothing.
+  ///   * Already sRGB: left alone, and its profile carried over.
+  ///   * Any other RGB or CMYK profile, with conversion on and available:
+  ///     converted to an sRGB PNG in a work folder first, so the model and
+  ///     every later reader see sRGB.
+  ///   * Otherwise the source's own profile is offered for the result, so it
+  ///     still displays like its source; [_stampProfile] drops it where it
+  ///     cannot describe what was written.
+  Future<({String input, IccProfile? profile, bool sourceTagged})>
+      _prepareColor(
+    String input,
+    Future<String> Function() work,
+    ProcessOptions options,
+    JobReporter reporter,
+  ) async {
+    final source = await ColorProfile.read(input);
+    if (source == null) {
+      return (input: input, profile: null, sourceTagged: false);
+    }
+    final name = source.description ?? source.colorSpace;
+
+    final convertible = !source.isSrgb && (source.isRgb || source.isCmyk);
+    if (convertible &&
+        options.convertToSrgb &&
+        ColorProfile.canConvertToSrgb) {
+      String error;
+      try {
+        final converted = p.join(await work(), 'srgb.png');
+        final result = await ColorProfile.convertToSrgb(
+          input,
+          converted,
+          track: reporter.track,
+        );
+        reporter.throwIfCancelled();
+        final srgb = ColorProfile.srgb();
+        if (result.ok && srgb != null) {
+          reporter.log(S.current.logConvertedToSrgb(name));
+          return (input: converted, profile: srgb, sourceTagged: true);
+        }
+        error = result.error;
+      } on FileSystemException catch (e) {
+        error = e.message; // No work folder: upscale the original instead.
+      } on ProcessException catch (e) {
+        error = e.message;
+      }
+      // A failed conversion still leaves a usable job: upscale the original,
+      // as happened before this option existed.
+      reporter.log(
+        source.isRgb
+            ? S.current.logSrgbFailed(name, error)
+            : S.current.logSrgbFailedDropped(name, error),
+      );
+    }
+
+    if (source.isRgb && !source.isSrgb) {
+      reporter.log(S.current.logProfileKept(name));
+    }
+    return (input: input, profile: source, sourceTagged: true);
   }
 
   /// Refuses a frames-path job the temp volume cannot hold.

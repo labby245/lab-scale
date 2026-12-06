@@ -317,6 +317,15 @@ class _UpscaleSettings extends StatelessWidget {
           onChanged: (v) =>
               controller.updateOptions((o) => o.copyWith(sharpness: v)),
         ),
+        if (controller.showSrgbOption)
+          _OpToggle(
+            icon: Icons.palette_outlined,
+            name: s.convertToSrgb,
+            description: s.convertToSrgbDescription,
+            value: options.convertToSrgb,
+            onChanged: (v) =>
+                controller.updateOptions((o) => o.copyWith(convertToSrgb: v)),
+          ),
         if (options.useEsrgan && first != null && first.isVideo)
           _Notice(tone: LabColors.warning, text: s.esrganVideoNotice),
         // A missing binary is a broken install; a missing downloadable model

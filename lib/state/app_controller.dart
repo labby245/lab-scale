@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_log.dart';
 import '../core/binaries.dart';
+import '../core/color_profile.dart';
 import '../core/esrgan_runner.dart';
 import '../core/ffmpeg_runner.dart';
 import '../core/gpu_probe.dart';
@@ -32,6 +33,7 @@ class Capabilities {
     this.ffmpeg = false,
     this.esrgan = false,
     this.rife = false,
+    this.srgb = false,
     this.encoders,
     this.esrganIssue,
     this.rifeIssue,
@@ -40,6 +42,9 @@ class Capabilities {
   final bool ffmpeg;
   final bool esrgan;
   final bool rife;
+
+  /// Whether stills can be converted to sRGB here (macOS's ColorSync).
+  final bool srgb;
 
   /// Why a tool that is installed still cannot run here (no Vulkan GPU), or
   /// null. Lets the UI say "your GPU" instead of "reinstall the app".
@@ -119,6 +124,7 @@ class AppController extends ChangeNotifier {
   static const _kQuality = 'pref_quality';
   static const _kSharpness = 'pref_sharpness';
   static const _kScale = 'pref_upscale_scale';
+  static const _kConvertToSrgb = 'pref_convert_srgb';
   static const _kOutputDir = 'pref_output_dir';
   static const _kLanguage = 'pref_language';
 
@@ -247,6 +253,11 @@ class AppController extends ChangeNotifier {
 
   /// Images have no frame rate, so the FPS toggle is hidden for them.
   bool get showFpsOption => _files.any((f) => f.isVideo);
+
+  /// The sRGB switch only means something for stills, and only where the
+  /// machine can convert. Shown before anything is picked, like the rest.
+  bool get showSrgbOption =>
+      _capabilities.srgb && (_files.isEmpty || _files.any((f) => f.isImage));
 
   /// Probed dimensions of the first selected file, once ffprobe has answered.
   MediaInfo? get sourceInfo => _sourceInfo;
@@ -464,6 +475,7 @@ class AppController extends ChangeNotifier {
       ffmpeg: Binaries.isAvailable(Tool.ffmpeg),
       esrgan: EsrganRunner.isAvailable,
       rife: RifeRunner.isAvailable,
+      srgb: ColorProfile.canConvertToSrgb,
       encoders: results.first as EncoderSupport,
       esrganIssue: Binaries.unusableReason(Tool.realesrgan),
       rifeIssue: Binaries.unusableReason(Tool.rife),
@@ -566,6 +578,7 @@ class AppController extends ChangeNotifier {
       sharpness: prefs.getDouble(_kSharpness) ?? 0.3,
       quality: Quality.fromId(prefs.getString(_kQuality)),
       codec: VideoCodec.fromId(prefs.getString(_kCodec)),
+      convertToSrgb: prefs.getBool(_kConvertToSrgb) ?? true,
     );
   }
 
@@ -578,6 +591,7 @@ class AppController extends ChangeNotifier {
     await prefs.setDouble(_kSharpness, _options.sharpness);
     await prefs.setString(_kQuality, _options.quality.id);
     await prefs.setString(_kCodec, _options.codec.id);
+    await prefs.setBool(_kConvertToSrgb, _options.convertToSrgb);
   }
 
   // ── Selection ─────────────────────────────────────────────────────────────
