@@ -163,13 +163,25 @@ class FfmpegRunner {
     Quality.ultra: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '14', '-qp_p', '14'],
   };
 
+  /// FFmpeg's JPEG `-q:v`, lower is better. 1 also needs `-qmin 1`.
   static const jpegQuality = {
     Quality.fast: 8,
     Quality.balanced: 5,
     Quality.better: 3,
     Quality.best: 2,
-    Quality.ultra: 2,
+    Quality.ultra: 1,
   };
+
+  /// The longest side FFmpeg's JPEG encoder accepts.
+  static const jpegMaxSide = 65500;
+
+  /// Lays the picture over white, for formats without transparency. Done
+  /// before any resize, so colours hidden under transparent pixels never
+  /// bleed into the visible edges.
+  static const _flattenOnWhite =
+      'format=rgba,split[fg][bg];'
+      '[bg]drawbox=c=white:t=fill:replace=1[white];'
+      '[white][fg]overlay=format=rgb,format=rgb24';
 
   // ── Capability probing ────────────────────────────────────────────────────
 
@@ -647,13 +659,15 @@ class FfmpegRunner {
     required String input,
     required String output,
     required JobReporter reporter,
+    bool flatten = false,
   }) async {
     await _run(
       [
         '-y', '-i', input,
         '-frames:v', '1',
+        '-filter:v',
         // Least lossy of the two: grey becomes RGB, alpha stays.
-        '-filter:v', 'format=pix_fmts=rgb24|rgba',
+        flatten ? _flattenOnWhite : 'format=pix_fmts=rgb24|rgba',
         '-compression_level', '0',
         output,
       ],
@@ -661,7 +675,42 @@ class FfmpegRunner {
     );
   }
 
+  /// Whether any pixel of a still is less than fully opaque.
+  ///
+  /// Looks at the pixels, not the format: screenshots and exports often carry
+  /// an alpha channel that is opaque throughout. When it cannot tell it says
+  /// true, the answer that never costs the user their transparency.
+  static Future<bool> hasTransparency(
+    String input, {
+    required JobReporter reporter,
+  }) async {
+    final ffmpeg = Binaries.resolve(Tool.ffmpeg);
+    if (ffmpeg == null) return true;
+    try {
+      final process = reporter.track(
+        await Process.start(ffmpeg, [
+          '-hide_banner', '-loglevel', 'error', '-nostats',
+          '-i', input,
+          '-frames:v', '1',
+          '-filter:v',
+          'format=rgba,alphaextract,signalstats,'
+              'metadata=print:key=lavfi.signalstats.YMIN:file=-',
+          '-f', 'null', '-',
+        ]),
+      );
+      unawaited(process.stderr.drain<void>());
+      final out = await process.stdout.transform(utf8.decoder).join();
+      await process.exitCode;
+      final lowest = RegExp(r'YMIN=(\d+)').firstMatch(out)?.group(1);
+      return lowest != '255';
+    } on ProcessException {
+      return true;
+    }
+  }
+
   /// Applies a resize and/or unsharp mask to a single still image.
+  ///
+  /// [flatten] puts transparent areas on white first.
   ///
   /// Pass either [lanczosScale] (a multiplier) or an explicit
   /// [targetWidth]/[targetHeight] pair, not both.
@@ -674,9 +723,11 @@ class FfmpegRunner {
     int? targetHeight,
     double sharpness = 0.0,
     Quality quality = Quality.ultra,
+    bool flatten = false,
   }) async {
     final explicitSize = targetWidth != null && targetHeight != null;
     final parts = <String>[
+      if (flatten) _flattenOnWhite,
       if (explicitSize) 'scale=$targetWidth:$targetHeight:flags=lanczos',
       if (!explicitSize && lanczosScale != null && lanczosScale > 1)
         'scale=iw*$lanczosScale:ih*$lanczosScale:flags=lanczos',
@@ -690,7 +741,7 @@ class FfmpegRunner {
       [
         '-y', '-i', input,
         if (filters != null) ...['-filter:v', filters],
-        if (isJpeg) ...['-q:v', '${jpegQuality[quality]}'],
+        if (isJpeg) ...['-qmin', '1', '-q:v', '${jpegQuality[quality]}'],
         '-frames:v', '1',
         output,
       ],

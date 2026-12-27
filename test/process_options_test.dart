@@ -125,11 +125,48 @@ void main() {
     });
   });
 
+  group('prefersJpeg', () {
+    test('automatic goes by the model, whatever the source', () {
+      for (final ext in ['.png', '.jpg']) {
+        bool jpeg(UpscaleModel m) =>
+            ProcessOptions(upscaleModel: m).prefersJpeg(ext);
+        expect(jpeg(UpscaleModel.ultramix), isFalse);
+        expect(jpeg(UpscaleModel.realplksr), isTrue);
+        expect(jpeg(UpscaleModel.realesrganX4Plus), isTrue);
+        expect(jpeg(UpscaleModel.upscaylLite), isTrue);
+      }
+    });
+
+    test('automatic on Lanczos keeps a JPEG a JPEG, the rest lossless', () {
+      const options = ProcessOptions();
+      expect(options.prefersJpeg('.JPG'), isTrue);
+      expect(options.prefersJpeg('.jpeg'), isTrue);
+      for (final ext in ['.png', '.webp', '.tiff', '.bmp']) {
+        expect(options.prefersJpeg(ext), isFalse, reason: ext);
+      }
+    });
+
+    test('a chosen format overrides the model', () {
+      for (final model in UpscaleModel.values) {
+        final o = ProcessOptions(upscaleModel: model);
+        expect(
+          o.copyWith(imageFormat: ImageFormat.png).prefersJpeg('.jpg'),
+          isFalse,
+        );
+        expect(
+          o.copyWith(imageFormat: ImageFormat.jpeg).prefersJpeg('.png'),
+          isTrue,
+        );
+      }
+    });
+  });
+
   group('enum id round-tripping', () {
     test('unknown ids fall back to safe defaults', () {
       expect(UpscaleModel.fromId('nope'), UpscaleModel.lanczos);
       expect(InterpEngine.fromId(null), InterpEngine.ffmpeg);
       expect(Quality.fromId('nope'), Quality.ultra);
+      expect(ImageFormat.fromId(null), ImageFormat.auto);
       expect(VideoCodec.fromId(null), VideoCodec.h264);
     });
 
@@ -139,6 +176,9 @@ void main() {
       }
       for (final quality in Quality.values) {
         expect(Quality.fromId(quality.id), quality);
+      }
+      for (final format in ImageFormat.values) {
+        expect(ImageFormat.fromId(format.id), format);
       }
       for (final codec in VideoCodec.values) {
         expect(VideoCodec.fromId(codec.id), codec);

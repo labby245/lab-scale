@@ -124,6 +124,15 @@ Real-ESRGAN membaca dan menulis gambar sendiri, dan membuang profil ICC. Foto Di
 - Profil ditempel ke file akhir dengan Dart murni, tanpa encode ulang. Opsi mati atau Windows: profil sumber yang ditempel. CMYK, dan grey pada hasil berwarna, dibuang karena tidak cocok dengan pikselnya. Di PNG, `cICP`/`sRGB`/`gAMA`/`cHRM` ikut dibuang: ffmpeg mengabaikan iCCP bila ada cICP, dan PNG simpanan macOS punya keduanya.
 - Di jalur AI, foto lebih dulu didecode ffmpeg ke PNG tegak (`FfmpegRunner.normalizeStill`). Real-ESRGAN mengabaikan orientasi EXIF dan tidak bisa membaca TIFF/BMP (exit 0 tanpa output).
 
+### Format gambar (2.5.0)
+
+Diputuskan per file di `Pipeline._planStill`, tidak lagi dari Kualitas Output:
+
+- **Otomatis** (default): Desain (`ultramix`) → PNG; Foto dan Video → JPEG; Lanczos → JPEG bila sumbernya JPEG, selain itu PNG. Gambar yang punya piksel transparan tetap PNG. Yang dicek pikselnya, bukan keberadaan kanal alpha (`FfmpegRunner.hasTransparency`), karena banyak screenshot ber-alpha tapi solid.
+- **JPEG** dipilih manual: area transparan ditaruh di atas putih *sebelum* resize/AI, supaya warna tersembunyi di balik piksel transparan tidak merembes ke tepi.
+- Sisi hasil > 65.500 px selalu PNG (batas encoder mjpeg).
+- `-q:v 1` (Ultra) hanya berlaku bersama `-qmin 1`; tanpa itu ffmpeg membatasinya ke 2.
+
 ### Di mana binary dicari
 
 Berurutan:
@@ -213,8 +222,8 @@ File yang dipilih satu-satu mendarat langsung di folder output. **Folder yang di
 ~/LabScale/
   foto_lanczos-4x.png                    ← file yang dipilih sendiri
   Foto Liburan_upscaled/                 ← dari folder "Foto Liburan"
-    pantai_esrgan-real-4x.png
-    sunset_esrgan-real-4x.png
+    pantai_esrgan-real-4x.jpg
+    sunset_esrgan-real-4x.jpg
 ```
 
 Nama file membawa suffix yang menjelaskan operasinya:

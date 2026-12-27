@@ -6,6 +6,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labscale/models/media_file.dart';
+import 'package:labscale/models/process_options.dart';
 import 'package:labscale/state/app_controller.dart';
 import 'package:labscale/ui/widgets/ops_card.dart';
 
@@ -55,5 +56,21 @@ void main() {
     // RIFE is absent in this bare controller, so the row must promise the
     // FFmpeg fallback rather than AI interpolation.
     expect(find.textContaining('minterpolate'), findsOneWidget);
+  });
+
+  testWidgets('the image format can be chosen, for stills only',
+      (tester) async {
+    final controller = AppController.inState(files: [_photo()]);
+    await _pump(tester, controller);
+
+    expect(find.text('Format Gambar'), findsOneWidget);
+    await tester.tap(find.text('Otomatis'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('JPEG').last);
+    await tester.pumpAndSettle();
+    expect(controller.options.imageFormat, ImageFormat.jpeg);
+
+    await _pump(tester, AppController.inState(files: [_clip()]));
+    expect(find.text('Format Gambar'), findsNothing);
   });
 }
