@@ -122,6 +122,7 @@ class AppController extends ChangeNotifier {
   static const _kCodec = 'pref_codec';
   static const _kInterpEngine = 'pref_interp_engine';
   static const _kQuality = 'pref_quality';
+  static const _kImageFormat = 'pref_image_format';
   static const _kSharpness = 'pref_sharpness';
   static const _kScale = 'pref_upscale_scale';
   static const _kConvertToSrgb = 'pref_convert_srgb';
@@ -256,8 +257,12 @@ class AppController extends ChangeNotifier {
 
   /// The sRGB switch only means something for stills, and only where the
   /// machine can convert. Shown before anything is picked, like the rest.
-  bool get showSrgbOption =>
-      _capabilities.srgb && (_files.isEmpty || _files.any((f) => f.isImage));
+  bool get showSrgbOption => _capabilities.srgb && showImageFormatOption;
+
+  /// PNG or JPEG only means something for stills. Shown before anything is
+  /// picked, like the rest.
+  bool get showImageFormatOption =>
+      _files.isEmpty || _files.any((f) => f.isImage);
 
   /// Probed dimensions of the first selected file, once ffprobe has answered.
   MediaInfo? get sourceInfo => _sourceInfo;
@@ -577,6 +582,7 @@ class AppController extends ChangeNotifier {
       interpEngine: engine,
       sharpness: prefs.getDouble(_kSharpness) ?? 0.3,
       quality: Quality.fromId(prefs.getString(_kQuality)),
+      imageFormat: ImageFormat.fromId(prefs.getString(_kImageFormat)),
       codec: VideoCodec.fromId(prefs.getString(_kCodec)),
       convertToSrgb: prefs.getBool(_kConvertToSrgb) ?? true,
     );
@@ -590,6 +596,7 @@ class AppController extends ChangeNotifier {
     await prefs.setString(_kInterpEngine, _options.interpEngine.id);
     await prefs.setDouble(_kSharpness, _options.sharpness);
     await prefs.setString(_kQuality, _options.quality.id);
+    await prefs.setString(_kImageFormat, _options.imageFormat.id);
     await prefs.setString(_kCodec, _options.codec.id);
     await prefs.setBool(_kConvertToSrgb, _options.convertToSrgb);
   }
@@ -750,7 +757,8 @@ class AppController extends ChangeNotifier {
       'run: ${_files.length} file(s) · upscale=${_options.upscale} '
       'model=${_options.upscaleModel.id} scale=${_options.upscaleScale} '
       'fps=${_options.fpsBoost} engine=${_options.interpEngine.id} '
-      'quality=${_options.quality.id} codec=${_options.codec.id}',
+      'quality=${_options.quality.id} format=${_options.imageFormat.id} '
+      'codec=${_options.codec.id}',
     );
     final collected = <JobResult>[];
     // Snapshot the queue: selection is locked while running, but reading from a

@@ -1,9 +1,9 @@
-**New in 2.4.0:**
+**New in 2.5.0:**
 
-- Photos with a Display P3 (from iPhone or Canva), Adobe RGB or CMYK colour profile are now converted to sRGB on Mac, so their colours no longer print or upload dull. You can turn this off with Convert colours to sRGB.
-- A photo's colour profile now carries over to the result. It used to be lost in AI upscaling, so P3 photos looked paler than the original.
-- Phone photos taken upright now stay upright after AI upscaling. They could come out on their side before.
-- TIFF and BMP photos can now be upscaled with AI.
+- Photos are now saved as JPEG, so files are much smaller and ready to send or upload. Designs stay PNG.
+- New Image Format choice: Automatic, PNG or JPEG. Pick PNG if you still want to edit the photo.
+- Transparent images stay PNG in Automatic. They used to lose their transparency when Output Quality was not Ultra.
+- Output Quality no longer decides the image format. Ultra now also gives the highest-quality JPEG.
 
 **LabScale** enlarges small, low-resolution photos and videos with AI, and makes choppy video smoother at 60 FPS.
 
@@ -28,12 +28,12 @@ You do **not** need `ffmpeg-sources-….tar` or `SHA256SUMS.txt` — they are th
 - **Windows:** if SmartScreen says "Windows protected your PC", click **More info → Run anyway**. No administrator rights needed.
 
 ---
-**Baru di 2.4.0:**
+**Baru di 2.5.0:**
 
-- Foto ber-profil warna Display P3 (dari iPhone atau Canva), Adobe RGB, atau CMYK kini diubah ke sRGB di Mac, supaya warnanya tidak kusam saat dicetak atau diunggah. Bisa dimatikan lewat pilihan Ubah warna ke sRGB.
-- Profil warna foto kini ikut ke hasil. Sebelumnya hilang saat upscale AI, sehingga foto P3 tampak lebih pucat dari aslinya.
-- Foto HP yang diambil tegak kini tetap tegak setelah upscale AI. Sebelumnya bisa keluar miring.
-- Foto TIFF dan BMP kini bisa di-upscale dengan AI.
+- Foto kini disimpan sebagai JPEG, jadi file jauh lebih kecil dan siap dikirim atau diunggah. Desain tetap PNG.
+- Pilihan baru Format Gambar: Otomatis, PNG, atau JPEG. Pilih PNG kalau fotonya masih mau diedit.
+- Gambar transparan tetap PNG di mode Otomatis. Sebelumnya transparansinya hilang kalau Kualitas Output bukan Ultra.
+- Kualitas Output tidak lagi menentukan format gambar. Ultra kini juga memberi JPEG dengan kualitas tertinggi.
 
 **LabScale** memperbesar foto dan video beresolusi rendah dengan AI, dan membuat video patah-patah jadi lebih mulus di 60 FPS.
 

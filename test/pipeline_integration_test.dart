@@ -489,6 +489,156 @@ void main() {
       ? false
       : 'realplksr belum ada di bin/ — jalankan tools/fetch_binaries.sh'));
 
+  /// A red still whose left half has the given [alpha], over hidden black.
+  Future<MediaFile> makeAlphaStill(String name, {required double alpha}) async {
+    final path = p.join(workspace.path, name);
+    final result = await Process.run(Binaries.require(Tool.ffmpeg), [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi',
+      '-i',
+      'color=red:s=${_clipWidth}x$_clipHeight,format=rgba,'
+          'drawbox=x=0:y=0:w=iw/2:h=ih:c=black@$alpha:t=fill:replace=1',
+      '-frames:v', '1',
+      path,
+    ]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+    return MediaFile.tryFrom(path)!;
+  }
+
+  /// The colour at the centre of an image's left half.
+  Future<List<int>> leftColour(String path) async {
+    final r = await Process.run(
+      Binaries.require(Tool.ffmpeg),
+      [
+        '-v', 'error', '-i', path,
+        '-vf', 'crop=2:2:iw/4:ih/2,scale=1:1',
+        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+      ],
+      stdoutEncoding: null,
+    );
+    return r.stdout as List<int>;
+  }
+
+  /// The format by content, not by name.
+  bool isJpegFile(String path) {
+    final b = File(path).readAsBytesSync();
+    return b[0] == 0xFF && b[1] == 0xD8;
+  }
+
+  group('image format', () {
+    test('automatic on Lanczos follows the source', () async {
+      for (final ext in ['jpg', 'png']) {
+        final result = await run(await makeStill('follow.$ext'), lanczos2x);
+        expect(result.error, isNull);
+        expect(p.extension(result.outputPath), '.$ext');
+        expect(isJpegFile(result.outputPath), ext == 'jpg');
+      }
+    });
+
+    test('a chosen format wins over the source, at any quality', () async {
+      for (final quality in Quality.values) {
+        final png = await run(
+          await makeStill('force_a.jpg'),
+          lanczos2x.copyWith(imageFormat: ImageFormat.png, quality: quality),
+        );
+        final jpg = await run(
+          await makeStill('force_b.png'),
+          lanczos2x.copyWith(imageFormat: ImageFormat.jpeg, quality: quality),
+        );
+        expect(png.error, isNull);
+        expect(jpg.error, isNull);
+        expect(p.extension(png.outputPath), '.png');
+        expect(isJpegFile(png.outputPath), isFalse);
+        expect(p.extension(jpg.outputPath), '.jpg');
+        expect(isJpegFile(jpg.outputPath), isTrue);
+      }
+    });
+
+    test('Ultra JPEG keeps more than Best', () async {
+      final still = await makeStill('ultra.png');
+      Future<int> size(Quality q) async {
+        final r = await run(
+          still,
+          lanczos2x.copyWith(imageFormat: ImageFormat.jpeg, quality: q),
+        );
+        return File(r.outputPath).lengthSync();
+      }
+
+      expect(await size(Quality.ultra), greaterThan(await size(Quality.best)));
+    });
+
+    test('transparency is judged by pixels, not by the alpha channel',
+        () async {
+      final reporter = JobReporter();
+      Future<bool> check(MediaFile f) =>
+          FfmpegRunner.hasTransparency(f.path, reporter: reporter);
+      expect(await check(await makeAlphaStill('o.png', alpha: 1)), isFalse);
+      expect(await check(await makeAlphaStill('h.png', alpha: 0.5)), isTrue);
+      expect(await check(await makeAlphaStill('t.png', alpha: 0)), isTrue);
+      expect(await check(await makeStill('j.jpg')), isFalse);
+      await reporter.close();
+    });
+
+    test('forced JPEG puts transparent areas on white', () async {
+      final log = <String>[];
+      final result = await run(
+        await makeAlphaStill('white.png', alpha: 0),
+        lanczos2x.copyWith(imageFormat: ImageFormat.jpeg),
+        log: log,
+      );
+      expect(result.error, isNull);
+      expect(isJpegFile(result.outputPath), isTrue);
+      expect(await leftColour(result.outputPath), everyElement(greaterThan(250)));
+      expect(log.join('\n'), contains('jadi putih'));
+    });
+
+    test('a result too large for JPEG is saved as PNG', () async {
+      final path = p.join(workspace.path, 'wide.png');
+      final made = await Process.run(Binaries.require(Tool.ffmpeg), [
+        '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=red:s=33000x16',
+        '-frames:v', '1', path,
+      ]);
+      expect(made.exitCode, 0, reason: made.stderr.toString());
+      final result = await run(
+        MediaFile.tryFrom(path)!,
+        lanczos2x.copyWith(imageFormat: ImageFormat.jpeg),
+      );
+      expect(result.error, isNull);
+      expect(p.extension(result.outputPath), '.png');
+      expect((await FfmpegRunner.probe(result.outputPath)).width, 66000);
+    });
+  }, skip: _noFfmpeg);
+
+  group('image format — Real-ESRGAN', () {
+    test('a photo becomes JPEG, a transparent one stays PNG', () async {
+      final photo = await run(await makeStill('auto_photo.png'), ai2x);
+      expect(photo.error, isNull);
+      expect(p.extension(photo.outputPath), '.jpg');
+      expect(isJpegFile(photo.outputPath), isTrue);
+
+      final cutout = await makeAlphaStill('auto_cutout.png', alpha: 0);
+      final kept = await run(cutout, ai2x);
+      expect(kept.error, isNull);
+      expect(p.extension(kept.outputPath), '.png');
+      final reporter = JobReporter();
+      expect(
+        await FfmpegRunner.hasTransparency(kept.outputPath, reporter: reporter),
+        isTrue,
+      );
+      await reporter.close();
+
+      final forced = await run(
+        cutout,
+        ai2x.copyWith(imageFormat: ImageFormat.jpeg),
+      );
+      expect(forced.error, isNull);
+      expect(isJpegFile(forced.outputPath), isTrue);
+      expect(await leftColour(forced.outputPath), everyElement(greaterThan(250)));
+    }, timeout: const Timeout(Duration(minutes: 5)));
+  }, skip: _noFfmpeg ?? (Binaries.isAvailable(Tool.realesrgan)
+      ? false
+      : 'realesrgan-ncnn-vulkan tidak terpasang di bin/'));
+
   group('colour profile — every platform', () {
     test('lanczos carries the source profile when not converting', () async {
       final profile = _fakeRgbProfile('Test Wide Gamut');
@@ -498,7 +648,7 @@ void main() {
           still,
           lanczos2x.copyWith(
             convertToSrgb: false,
-            quality: ext == 'png' ? Quality.ultra : Quality.best,
+            imageFormat: ext == 'png' ? ImageFormat.png : ImageFormat.jpeg,
           ),
         );
         expect(result.error, isNull);
@@ -514,7 +664,7 @@ void main() {
       final still = await makeTaggedStill('cmyk_keep.jpg', cmyk);
       final result = await run(
         still,
-        lanczos2x.copyWith(convertToSrgb: false, quality: Quality.best),
+        lanczos2x.copyWith(convertToSrgb: false),
       );
       expect(result.error, isNull);
       expect(await ColorProfile.read(result.outputPath), isNull);
@@ -526,13 +676,19 @@ void main() {
       await ColorProfile.embed(still.path, grey);
 
       // Lanczos to PNG keeps the pixels grey, so the profile still fits.
-      final png = await run(still, lanczos2x.copyWith(quality: Quality.ultra));
+      final png = await run(
+        still,
+        lanczos2x.copyWith(imageFormat: ImageFormat.png),
+      );
       expect(png.error, isNull);
       expect(await ColorProfile.isGreyscale(png.outputPath), isTrue);
       expect((await ColorProfile.read(png.outputPath))?.bytes, grey.bytes);
 
       // FFmpeg's JPEG is three-component: a grey profile cannot describe it.
-      final jpg = await run(still, lanczos2x.copyWith(quality: Quality.best));
+      final jpg = await run(
+        still,
+        lanczos2x.copyWith(imageFormat: ImageFormat.jpeg),
+      );
       expect(jpg.error, isNull);
       expect(await ColorProfile.isGreyscale(jpg.outputPath), isFalse);
       expect(await ColorProfile.read(jpg.outputPath), isNull);
@@ -607,7 +763,7 @@ void main() {
         still.path,
         _fakeRgbProfile('Test Gray', space: 'GRAY'),
       );
-      final result = await run(still, ai2x.copyWith(quality: Quality.ultra));
+      final result = await run(still, ai2x.copyWith(imageFormat: ImageFormat.png));
       expect(result.error, isNull);
       expect(await ColorProfile.read(result.outputPath), isNull);
     }, timeout: const Timeout(Duration(minutes: 5)));

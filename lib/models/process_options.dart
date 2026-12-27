@@ -139,6 +139,22 @@ enum Quality {
       Quality.values.firstWhere((q) => q.id == id, orElse: () => Quality.ultra);
 }
 
+/// The file format a still is saved in.
+enum ImageFormat {
+  /// PNG for designs, JPEG for photos — see [ProcessOptions.prefersJpeg].
+  auto('auto'),
+  png('png'),
+  jpeg('jpeg');
+
+  const ImageFormat(this.id);
+  final String id;
+
+  static ImageFormat fromId(String? id) => ImageFormat.values.firstWhere(
+    (f) => f.id == id,
+    orElse: () => ImageFormat.auto,
+  );
+}
+
 enum VideoCodec {
   h264('h264'),
   hevc('hevc'),
@@ -167,6 +183,7 @@ class ProcessOptions {
     this.interpEngine = InterpEngine.ffmpeg,
     this.sharpness = 0.3,
     this.quality = Quality.ultra,
+    this.imageFormat = ImageFormat.auto,
     this.codec = VideoCodec.h264,
     this.convertToSrgb = true,
   });
@@ -180,6 +197,7 @@ class ProcessOptions {
   /// 0.0 = none, 1.0 = strong unsharp mask.
   final double sharpness;
   final Quality quality;
+  final ImageFormat imageFormat;
   final VideoCodec codec;
 
   /// Convert a photo tagged with a non-sRGB profile (Display P3, Adobe RGB,
@@ -209,6 +227,27 @@ class ProcessOptions {
   /// FFmpeg transcode.
   bool get needsFrames => useEsrgan || useRife;
 
+  /// Whether a still read from a file with [sourceExtension] (".jpg") should
+  /// be saved as JPEG. The pipeline still picks PNG where JPEG cannot hold the
+  /// result: transparency in [ImageFormat.auto], or a side past JPEG's limit.
+  ///
+  /// Auto goes by the model, which is how the user says what the picture is.
+  /// Lanczos says nothing about that, so there a JPEG stays a JPEG and
+  /// everything else is kept lossless.
+  bool prefersJpeg(String sourceExtension) => switch (imageFormat) {
+        ImageFormat.png => false,
+        ImageFormat.jpeg => true,
+        ImageFormat.auto => switch (upscaleModel) {
+            UpscaleModel.ultramix => false,
+            UpscaleModel.realplksr ||
+            UpscaleModel.realesrganX4Plus ||
+            UpscaleModel.upscaylLite =>
+              true,
+            UpscaleModel.lanczos =>
+              const {'.jpg', '.jpeg'}.contains(sourceExtension.toLowerCase()),
+          },
+      };
+
   ProcessOptions copyWith({
     bool? upscale,
     UpscaleModel? upscaleModel,
@@ -217,6 +256,7 @@ class ProcessOptions {
     InterpEngine? interpEngine,
     double? sharpness,
     Quality? quality,
+    ImageFormat? imageFormat,
     VideoCodec? codec,
     bool? convertToSrgb,
   }) {
@@ -228,6 +268,7 @@ class ProcessOptions {
       interpEngine: interpEngine ?? this.interpEngine,
       sharpness: sharpness ?? this.sharpness,
       quality: quality ?? this.quality,
+      imageFormat: imageFormat ?? this.imageFormat,
       codec: codec ?? this.codec,
       convertToSrgb: convertToSrgb ?? this.convertToSrgb,
     );

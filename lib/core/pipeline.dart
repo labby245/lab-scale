@@ -67,10 +67,19 @@ class Pipeline {
     required JobReporter reporter,
   }) async {
     final options = _resolveAvailability(rawOptions, reporter);
-    final output = _outputPathFor(file, options);
+    final still = file.isImage
+        ? await _planStill(file.path, options, reporter)
+        : (jpeg: false, flatten: false);
+    final output = _outputPathFor(file, options, jpeg: still.jpeg);
     try {
       if (file.isImage) {
-        await _processImage(file.path, output, options, reporter);
+        await _processImage(
+          file.path,
+          output,
+          options,
+          reporter,
+          flatten: still.flatten,
+        );
       } else {
         await _processVideo(file.path, output, options, reporter);
       }
@@ -97,6 +106,43 @@ class Pipeline {
         error: e.installHint,
       );
     }
+  }
+
+  /// Decides whether a still is saved as JPEG, and whether its transparent
+  /// areas have to be filled in for that.
+  ///
+  /// Falls back to PNG where JPEG cannot hold the result: a side past the
+  /// encoder's limit always, transparency only when the user left the format
+  /// on automatic.
+  Future<({bool jpeg, bool flatten})> _planStill(
+    String input,
+    ProcessOptions options,
+    JobReporter reporter,
+  ) async {
+    const png = (jpeg: false, flatten: false);
+    // Without upscale the job is refused anyway; nothing to look into.
+    if (!options.upscale || !options.prefersJpeg(p.extension(input))) {
+      return png;
+    }
+
+    final info = await FfmpegRunner.probe(input);
+    final longest = info.width > info.height ? info.width : info.height;
+    if (longest * options.upscaleScale > FfmpegRunner.jpegMaxSide) {
+      reporter.log(S.current.logPngForSize(FfmpegRunner.jpegMaxSide));
+      return png;
+    }
+
+    final transparent =
+        await FfmpegRunner.hasTransparency(input, reporter: reporter);
+    if (!transparent || reporter.isCancelled) {
+      return (jpeg: true, flatten: false);
+    }
+    if (options.imageFormat == ImageFormat.auto) {
+      reporter.log(S.current.logPngForTransparency);
+      return png;
+    }
+    reporter.log(S.current.logTransparencyToWhite);
+    return (jpeg: true, flatten: true);
   }
 
   /// Downgrades options that ask for a tool this machine does not have.
@@ -170,10 +216,12 @@ class Pipeline {
   /// A recursive folder pick routinely contains several files with the same
   /// basename in different subfolders; without this they would overwrite each
   /// other while every one still reported success.
-  String _outputPathFor(MediaFile file, ProcessOptions options) {
-    final ext = file.isImage
-        ? (options.quality == Quality.ultra ? '.png' : '.jpg')
-        : '.mp4';
+  String _outputPathFor(
+    MediaFile file,
+    ProcessOptions options, {
+    required bool jpeg,
+  }) {
+    final ext = file.isVideo ? '.mp4' : (jpeg ? '.jpg' : '.png');
     final stem = '${file.baseName}${options.outputSuffix()}';
 
     // A dropped folder keeps its results together in a folder of its own.
@@ -325,8 +373,9 @@ class Pipeline {
     String input,
     String output,
     ProcessOptions options,
-    JobReporter reporter,
-  ) async {
+    JobReporter reporter, {
+    required bool flatten,
+  }) async {
     if (!options.upscale) {
       throw PipelineException(S.current.noOpForPhoto);
     }
@@ -358,6 +407,7 @@ class Pipeline {
           lanczosScale: options.upscaleScale > 1 ? options.upscaleScale : null,
           sharpness: options.effectiveSharpness,
           quality: options.quality,
+          flatten: flatten,
         );
       } else {
         reporter.report(null);
@@ -366,6 +416,7 @@ class Pipeline {
           input: color.input,
           output: upright,
           reporter: reporter,
+          flatten: flatten,
         );
         // The upright size, not probe()'s: ffprobe reports the stored
         // dimensions, which a rotated phone photo has transposed. Resizing

@@ -94,6 +94,19 @@ class OpsCard extends StatelessWidget {
             ],
           ),
 
+          if (controller.showImageFormatOption) ...[
+            const SizedBox(height: LabSpacing.gap),
+            _LabeledDropdown<ImageFormat>(
+              label: s.imageFormat,
+              value: options.imageFormat,
+              items: ImageFormat.values,
+              labelOf: s.imageFormatLabel,
+              hint: s.imageFormatHint(options.imageFormat),
+              onChanged: (f) =>
+                  controller.updateOptions((o) => o.copyWith(imageFormat: f)),
+            ),
+          ],
+
           const SizedBox(height: LabSpacing.gap),
           _OutputFolderRow(controller: controller),
         ],

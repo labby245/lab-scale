@@ -131,6 +131,7 @@ class S {
         'Video only — add a clip first',
       );
   String get outputQuality => _('Kualitas Output', 'Output Quality');
+  String get imageFormat => _('Format Gambar', 'Image Format');
   String get videoCodec => _('Codec Video', 'Video Codec');
   String get outputFolder => _('Folder Output', 'Output Folder');
   String get pickOutputFolder => _('Pilih folder output', 'Choose output folder');
@@ -406,7 +407,31 @@ class S {
         Quality.balanced => 'Balanced',
         Quality.better => 'Better',
         Quality.best => 'Best',
-        Quality.ultra => 'Ultra (lossless)',
+        // Not "lossless": JPEG stills and most video encoders are not.
+        Quality.ultra => _('Ultra (tertinggi)', 'Ultra (highest)'),
+      };
+
+  String imageFormatLabel(ImageFormat f) => switch (f) {
+        ImageFormat.auto => _('Otomatis', 'Automatic'),
+        ImageFormat.png => 'PNG',
+        ImageFormat.jpeg => 'JPEG',
+      };
+
+  String imageFormatHint(ImageFormat f) => switch (f) {
+        ImageFormat.auto => _(
+            'Desain jadi PNG, foto jadi JPEG. Gambar transparan tetap PNG.',
+            'Designs become PNG, photos JPEG. Transparent images stay PNG.',
+          ),
+        ImageFormat.png => _(
+            'Tanpa kompresi yang merusak, cocok untuk diedit lagi. File lebih '
+                'besar.',
+            'No quality lost to compression, good for further editing. Larger '
+                'files.',
+          ),
+        ImageFormat.jpeg => _(
+            'File lebih kecil. Area transparan jadi putih.',
+            'Smaller files. Transparent areas become white.',
+          ),
       };
 
   String codecLabel(VideoCodec c) => switch (c) {
@@ -425,6 +450,18 @@ class S {
       );
   String logImage(int w, int h) =>
       _('Gambar $w×$h dimuat.', 'Image $w×$h loaded.');
+  String get logPngForTransparency => _(
+        'Ada area transparan — disimpan sebagai PNG.',
+        'Has transparent areas — saving as PNG.',
+      );
+  String get logTransparencyToWhite => _(
+        'JPEG tidak mendukung transparansi — area transparan jadi putih.',
+        'JPEG has no transparency — transparent areas become white.',
+      );
+  String logPngForSize(int limit) => _(
+        'Hasil melebihi batas JPEG ($limit px per sisi) — disimpan sebagai PNG.',
+        'Result exceeds the JPEG limit ($limit px per side) — saving as PNG.',
+      );
   String get logImageSaved => _('Gambar tersimpan.', 'Image saved.');
   String logConvertedToSrgb(String profile) => _(
         'Warna diubah dari $profile ke sRGB.',
